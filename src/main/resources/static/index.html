@@ -1,0 +1,59 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bibliothèque</title>
+<style>
+body{font:16px/1.5 Georgia,serif;margin:0 auto;max-width:960px;padding:16px;background:#f7f9f8;color:#17302b}
+h1{border-bottom:6px double #1f5c4d}h2{margin-top:32px;color:#1f5c4d}
+input,select,button{font:inherit;padding:5px 8px;margin:2px}button{background:#1f5c4d;color:#fff;border:0;cursor:pointer}
+.t{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff}td,th{padding:6px;border-bottom:1px solid #cdd9d5;text-align:left}
+.EN_RETARD{color:#b3261e;font-weight:bold}
+</style></head><body>
+<h1>Bibliothèque</h1>
+<h2>Auteurs</h2>
+<input id="an" placeholder="Nom"><input id="anat" placeholder="Nationalité"><button onclick="addAuteur()">Ajouter l’auteur</button>
+<h2>Livres</h2>
+<div><input type="hidden" id="id"><input id="titre" placeholder="Titre"><input id="isbn" placeholder="ISBN"><input id="cat" placeholder="Catégorie"><input id="date" type="date" title="Date de parution"><select id="aut"></select><button onclick="saveLivre()">Enregistrer le livre</button></div>
+<p>Filtrer : <input id="fc" placeholder="Catégorie"><select id="fa"></select><select id="fd"><option value="">Tous</option><option value="true">Disponibles</option><option value="false">Indisponibles</option></select><button onclick="load()">Rechercher</button></p>
+<div class="t"><table id="livres"></table></div>
+<h2>Emprunts</h2>
+<p>Durée (jours) <input id="jours" type="number" value="14" min="1"></p>
+<p><select id="fs"><option value="">Tous les statuts</option><option>EN_COURS</option><option>EN_RETARD</option><option>RETOURNE</option></select> du <input id="du" type="date"> au <input id="au" type="date"><button onclick="load()">Rechercher</button></p>
+<div class="t"><table id="emprunts"></table></div>
+<h2>Statistiques</h2><div id="stats"></div>
+<script>
+const $=i=>document.getElementById(i);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let L=[];
+async function api(u,m='GET',b){
+  const r=await fetch('/api'+u,{method:m,headers:{'Content-Type':'application/json'},body:b&&JSON.stringify(b)});
+  const t=await r.text(), d=t?JSON.parse(t):null;
+  if(!r.ok){alert(d?.message||'Erreur');throw new Error(r.status)}
+  return d;
+}
+const table=(h,rows)=>'<tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.join('');
+async function load(){
+  const A=await api('/auteurs'), opts=A.map(a=>`<option value="${a.id}">${esc(a.nom)}</option>`).join('');
+  const sa=$('aut').value, sf=$('fa').value;
+  $('aut').innerHTML=opts; $('fa').innerHTML='<option value="">Tous les auteurs</option>'+opts;
+  if(sa)$('aut').value=sa; $('fa').value=sf;
+  const q=new URLSearchParams();
+  for(const [k,i] of [['categorie','fc'],['auteurId','fa'],['disponible','fd']]) if($(i).value) q.set(k,$(i).value);
+  L=await api('/livres?'+q);
+  $('livres').innerHTML=table(['Titre','Auteur','Catégorie','Disponible','Actions'],L.map(l=>`<tr><td>${esc(l.titre)}</td><td>${esc(l.auteur.nom)}</td><td>${esc(l.categorie)}</td><td>${l.disponible?'Oui':'Non'}</td><td>
+  <button onclick="edit(${l.id})">Modifier</button><button onclick="act('/livres/${l.id}/disponible?valeur=${!l.disponible}','PATCH')">Marquer ${l.disponible?'indisponible':'disponible'}</button>
+  ${l.disponible?`<button onclick="act('/emprunts?livreId=${l.id}&jours='+$('jours').value,'POST')">Emprunter</button>`:''}<button onclick="confirm('Supprimer ?')&&act('/livres/${l.id}','DELETE')">Supprimer</button></td></tr>`));
+  const p=new URLSearchParams();
+  for(const [k,i] of [['statut','fs'],['du','du'],['au','au']]) if($(i).value) p.set(k,$(i).value);
+  const E=await api('/emprunts?'+p);
+  $('emprunts').innerHTML=table(['Livre','Emprunté le','Retour prévu','Retour réel','Statut',''],E.map(e=>`<tr><td>${esc(e.livre.titre)}</td><td>${e.dateEmprunt}</td><td>${e.dateRetourPrevue}</td><td>${e.dateRetourReelle||''}</td><td class="${e.statut}">${e.statut}</td><td>${e.dateRetourReelle?'':`<button onclick="act('/emprunts/${e.id}/retour','PUT')">Retourner</button>`}</td></tr>`));
+  const s=await api('/stats');
+  $('stats').innerHTML=`<p>Taux de retard : <b>${s.tauxRetard} %</b></p><h3>Emprunts par mois</h3>`+Object.entries(s.parMois).map(([m,n])=>`<div>${m} : ${n}</div>`).join('')+'<h3>Auteurs les plus empruntés</h3>'+s.topAuteurs.map(a=>`<div>${esc(a.auteur)} : ${a.total}</div>`).join('');
+}
+async function act(u,m){await api(u,m);load()}
+async function addAuteur(){if(!$('an').value.trim())return alert('Saisissez le nom');await api('/auteurs','POST',{nom:$('an').value,nationalite:$('anat').value});$('an').value=$('anat').value='';load()}
+function edit(i){const l=L.find(x=>x.id===i);$('id').value=i;$('titre').value=l.titre;$('isbn').value=l.isbn||'';$('cat').value=l.categorie||'';$('date').value=l.dateParution||'';$('aut').value=l.auteur.id;$('titre').focus()}
+async function saveLivre(){
+  const i=$('id').value;
+  await api('/livres'+(i?'/'+i:''),i?'PUT':'POST',{titre:$('titre').value,isbn:$('isbn').value||null,categorie:$('cat').value,dateParution:$('date').value||null,auteur:{id:+$('aut').value||null}});
+  for(const k of ['id','titre','isbn','cat','date'])$(k).value='';load()
+}
+load();
+</script></body></html>
